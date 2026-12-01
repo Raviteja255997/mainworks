@@ -54,7 +54,8 @@ export function parsePlan(text: string): Plan {
     const after = depends === null ? (index ? [index - 1] : []) : named_.map(({ target }) => target);
     if (stage.title.length > 200) problems.push(`${stage.title.slice(0, 40)}…: the title is over 200 characters.`);
     for (const [name, value] of [['Why', stage.why], ['Simplest approach', stage.simplest]] as const) {
-      if (value.length > 300) problems.push(`${stage.title}: "${name}" is over 300 characters; keep it to one sentence.`);
+      if (!value) problems.push(`${stage.title}: add a "**${name}:**" line; every task needs one.`);
+      else if (value.length > 300) problems.push(`${stage.title}: "${name}" is over 300 characters; keep it to one sentence.`);
     }
     return { ...stage, after: after.filter(target => target >= 0 && target < index) };
   });

@@ -81,6 +81,8 @@ export const scheduleRoutes = defineRoutes('schedules', [
   } },
   { method: 'POST', path: '/api/schedules/file', async handle({ actor, services }) {
     demand(actor.role === 'operator-agent' || actor.role === 'admin', 'Scheduled work is filed by the loop', 403);
+    // Check filing authority before any slot is consumed: a refused create would otherwise mark the slot filed.
+    demand(actor.role === 'admin' || actor.scope?.workItems.includes('*'), 'Filing scheduled work needs wildcard work scope', 403);
     return fileDueSchedules(services.engine, actor);
   } },
 ]);

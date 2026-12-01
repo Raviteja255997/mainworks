@@ -20,14 +20,20 @@ test('unit:plan-composer — a pasted plan becomes one task per stage, chained i
 - Schemas exported
 
 ## Stage 1: Explainer
+**Why:** w
+**Simplest approach:** s
 **Done when:**
 - Blockers endpoint works
 
 ## Stage 2: Docs
+**Why:** w
+**Simplest approach:** s
 **Depends on:** none
 - not a check
 
 ## Stage 3: Widget
+**Why:** w
+**Simplest approach:** s
 **Depends on:** Stage 1, Stage 2
 `);
   assert.deepEqual(plan.problems, []);
@@ -46,6 +52,7 @@ test('unit:plan-composer — what a plan cannot file says so in one line each', 
   assert.deepEqual(parsePlan('').problems, ['Start the plan with a "# Goal" line.', 'Add at least one "## Stage" heading.']);
   assert.match(parsePlan('# G\n## A\n**Depends on:** Stage 9\n').problems.join(), /A: "Depends on" must name an earlier stage \("Stage 9" is not one\)/);
   assert.match(parsePlan(`# G\n## A\n**Why:** ${'x'.repeat(301)}\n`).problems.join(), /"Why" is over 300 characters/);
+  assert.match(parsePlan('# G\n## A\n**Why:** w\n').problems.join(), /A: add a "\*\*Simplest approach:\*\*" line/);
 });
 
 test('unit:plan-composer — a filed plan reads in landing order, each step naming what it still waits on', () => {

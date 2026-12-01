@@ -114,3 +114,16 @@ test('unit:tests/pull-request-delivery.test.ts — the delivery flow flag: merge
   writeFileSync(join(root, 'graphyard.json'), JSON.stringify({ delivery: { flow: 'merge', pullRequests } }));
   assert.equal(await pullRequestDeliveryFor(root, root, 'HEAD', {}), null, 'flow merge ships no pull request even with the settings present');
 });
+
+test('unit:tests/pull-request-delivery.test.ts — a base branch that is the PR target is refused before anything is pushed', async () => {
+  const { work } = await repository();
+  const gh: string[][] = [];
+  const run: Runner = async (command, args, options = {}) => command === 'gh' ? (gh.push(args), '')
+    : execFileSync(command, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const commit = land(work, 'GY-3', 'Add export', 'e.txt', 'x\n');
+  sh(work, 'push', '-q', 'origin', 'HEAD:main'); // the merge writer pushed the base, and the base is main
+  const config = pullRequestDeliverySchema.parse({ staging: { branch: 'staging', url: 'https://staging.example.test', waitSeconds: 0 }, e2e: 'true' });
+  const result = await deliverPullRequests({ root: work, commit, config, run, sleep: async () => {} });
+  assert.match(result.problem ?? '', /needs its own integration base branch: .* is already on main/);
+  assert.equal(gh.length, 0, 'no pull request is opened');
+});

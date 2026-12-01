@@ -14,6 +14,8 @@ const example = `# Ops Assistant
 - Read-only pool wraps every query in BEGIN READ ONLY
 
 ## Stage 1: Explainer
+**Why:** The owner sees what blocks each order.
+**Simplest approach:** One endpoint over the read-only pool.
 **Done when:**
 - The blockers endpoint lists every blocker`;
 

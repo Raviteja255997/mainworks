@@ -55,6 +55,9 @@ export async function deliverPullRequests(input: DeliveryInput): Promise<DeployA
   const gh = (args: string[]) => run('gh', args, { cwd: root });
   try {
     await git(['fetch', '-q', 'origin', `+refs/heads/${config.target}:refs/mainworks-delivery/target`, `+refs/heads/${config.staging.branch}:refs/mainworks-delivery/staging`, '+refs/heads/mainworks-pr/*:refs/mainworks-delivery/pr/*']);
+    // The merge writer pushes the managed base branch; when that is the target itself, the change is already there unverified.
+    if (await git(['merge-base', '--is-ancestor', commit, 'refs/mainworks-delivery/target']).then(() => true, () => false))
+      return finish(`Pull-request delivery needs its own integration base branch: ${commit.slice(0, 12)} is already on ${config.target}. Set the repository's base branch to one such as "mainworks", not ${config.target}.`, 1);
     const merges = (await git(['log', '--first-parent', '--merges', '--reverse', '-n', String(input.window ?? 40), '--format=%H%x09%s', commit])).split('\n')
       .map(line => line.split('\t')).flatMap(([sha, subject]) => { const match = mergeSubject.exec(subject ?? ''); return sha && match ? [{ sha, key: match[1]!, title: match[2]! }] : []; });
     const work = mkdtempSync(join(tmpdir(), 'mainworks-delivery-'));
@@ -120,8 +123,13 @@ export async function deliverPullRequests(input: DeliveryInput): Promise<DeployA
       }
       if (!runId) return finish(`No ${config.staging.workflow} run started for ${staged.slice(0, 12)} on ${config.staging.branch} within 5 minutes.`, 1);
       say(`Waiting for the staging deploy (run ${runId}) of ${staged.slice(0, 12)}`);
-      try { await gh(['run', 'watch', runId, '--exit-status', '--interval', '15']); }
-      catch { return finish(`The staging deploy (run ${runId}) of ${staged.slice(0, 12)} failed; see it on GitHub Actions.`, 1); }
+      // Polls the run (gh run watch refuses fine-grained tokens), for up to an hour.
+      let conclusion = '';
+      for (let attempt = 0; attempt < 240 && !conclusion; attempt++) {
+        const state = (await gh(['api', `repos/{owner}/{repo}/actions/runs/${runId}`, '--jq', '.status + " " + (.conclusion // "")']).catch(() => '')).trim().split(' ');
+        if (state[0] === 'completed') conclusion = state[1] || 'unknown'; else await sleep(15_000);
+      }
+      if (conclusion !== 'success') return finish(`The staging deploy (run ${runId}) of ${staged.slice(0, 12)} ${conclusion ? `ended ${conclusion}` : 'did not finish within an hour'}; see it on GitHub Actions.`, 1);
     } else await sleep(config.staging.waitSeconds * 1000);
     const e2e = await stagingE2e(root, staged, config, git, run);
     // A case whose declared secrets are missing never ran: setup to finish, not the change's failure to rework.
@@ -160,7 +168,8 @@ async function stagingE2e(root: string, staged: string, config: PullRequestDeliv
   if (!config.e2e) {
     const { loadCases } = await import('./e2e/case.js');
     const { projectCaseSuite } = await import('./release-project.js');
-    const cases = (await loadCases(root).catch(() => [])).filter(entry => entry.definition.target === 'uat');
+    // No case directory means no cases; a case that does not load fails delivery rather than passing it.
+    const cases = (existsSync(join(root, 'e2e', 'cases')) ? await loadCases(root) : []).filter(entry => entry.definition.target === 'uat');
     if (!cases.length) return { passed: true, tail: 'No uat e2e cases are declared; add e2e/cases/*.json with "target": "uat", or delivery.pullRequests.e2e.' };
     const result = await projectCaseSuite(root, '', { cases, select: () => true }).run(config.staging.url, null);
     return { passed: result.passed, tail: String(result.detail ?? '').slice(-3000) };
@@ -189,7 +198,8 @@ export async function pullRequestDeliveryFor(root: string, installDirectory: str
   const file: FilePort | null = tokenFile && url ? async item => {
     const token = readFileSync(tokenFile, 'utf8').trim();
     const response = await fetch(`${url!.replace(/\/+$/, '')}/api/work`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `pr-rework-${item.title}` },
-      body: JSON.stringify({ title: item.title, description: item.description, type: 'bug', criteria: [] }), signal: AbortSignal.timeout(30_000) });
+      body: JSON.stringify({ title: item.title, description: item.description, type: 'bug', criteria: [],
+        why: 'The change failed its staging e2e run, so its pull request cannot be merged yet.', simplest: 'Fix the change so the failing staging e2e cases pass; it reaches the same pull request.' }), signal: AbortSignal.timeout(30_000) });
     const answer = await response.json().catch(() => null) as { key?: string; error?: string } | null;
     if (!response.ok || !answer?.key) throw new Error(`filing the rework item was refused: ${answer?.error ?? response.status}`);
     return answer.key;

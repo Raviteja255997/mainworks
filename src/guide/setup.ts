@@ -2,7 +2,7 @@ import { COMMAND_NAME, PRODUCT_NAME } from '../model/product.js';
 
 export default `${PRODUCT_NAME} runs on a Linux host or a Mac. Check each prerequisite; \`${COMMAND_NAME} doctor\` (or \`npx @cryptob1/graphyard doctor\`) in the repository's checkout checks credentials, agent logins, confinement, the kernel and services in one pass, and each failed check prints its fix. The \`graphyard\` command and \`GRAPHYARD_*\` settings still work.
 
-How a verified change ships is one flag in graphyard.json: \`"delivery": { "flow": "merge" }\` (the default) lands it on the base branch; \`"flow": "pull-request"\` opens a PR to \`pullRequests.target\`, pushes it to \`pullRequests.staging.branch\`, waits for that deploy, runs the uat e2e cases against \`pullRequests.staging.url\` and files a rework item on the same PR when they fail (\`maxRounds\`, default 3). A person merges the PR.
+How a verified change ships is one flag in graphyard.json: \`"delivery": { "flow": "merge" }\` (the default) lands it on the base branch; \`"flow": "pull-request"\` opens a PR to \`pullRequests.target\`, pushes it to \`pullRequests.staging.branch\`, waits for that deploy, runs the uat e2e cases against \`pullRequests.staging.url\` and files a rework item on the same PR when they fail (\`maxRounds\`, default 3). A person merges the PR. With "pull-request", the base branch Mainworks merges into must be its own integration branch (such as \`mainworks\`), never the target.
 
 - Linux 7.0+ with Landlock ABI 9+ enabled: \`uname -r\` (doctor checks the ABI). On a Mac: \`/usr/bin/sandbox-exec\` (doctor checks Seatbelt).
 - Node.js 24+ and npm: \`node --version && npm --version\`.
