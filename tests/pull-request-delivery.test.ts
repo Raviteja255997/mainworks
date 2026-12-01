@@ -127,3 +127,34 @@ test('unit:tests/pull-request-delivery.test.ts — a base branch that is the PR 
   assert.match(result.problem ?? '', /needs its own integration base branch: .* is already on main/);
   assert.equal(gh.length, 0, 'no pull request is opened');
 });
+
+test('unit:tests/pull-request-delivery.test.ts — after a setup failure the same commit is verified again, and a PR whose create failed is created on retry', async () => {
+  const { work } = await repository();
+  const gh: string[][] = [];
+  let createFails = true, prs = 0;
+  const run: Runner = async (command, args, options = {}) => {
+    if (command === 'gh') {
+      gh.push(args);
+      if (args[1] === 'create') { if (createFails) { createFails = false; throw new Error('HTTP 502'); } prs++; return ''; }
+      return args[1] === 'list' && prs ? '4\n' : '';
+    }
+    return execFileSync(command, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  };
+  const commit = land(work, 'GY-4', 'Add search', 's2.txt', 'x\n');
+  const deliver = (e2e: string) => deliverPullRequests({ root: work, commit, run, sleep: async () => {},
+    config: pullRequestDeliverySchema.parse({ staging: { branch: 'staging', url: 'https://staging.example.test', waitSeconds: 0 }, e2e }) });
+  // 1. The branch is pushed, then the PR create fails.
+  assert.match((await deliver('true')).problem ?? '', /failed/);
+  // 2. The retry creates the missing PR; staging e2e cannot run yet (a missing secret).
+  const missing = await deliver('echo "declared secret E2E_EMAIL is not set"; exit 1');
+  assert.equal(prs, 1, 'the PR is created on retry');
+  assert.match(missing.problem ?? '', /Staging e2e could not run/);
+  // 3. With the secret in place, the same commit is verified and the PR says so.
+  const passed = await deliver('true');
+  assert.equal(passed.problem, null);
+  assert.ok(gh.some(args => args[1] === 'comment' && /Staging e2e passed/.test(args.at(-1)!)));
+  // 4. Once its verdict is posted, nothing is left to deliver.
+  const comments = gh.filter(args => args[1] === 'comment').length;
+  assert.equal((await deliver('true')).problem, null);
+  assert.equal(gh.filter(args => args[1] === 'comment').length, comments);
+});

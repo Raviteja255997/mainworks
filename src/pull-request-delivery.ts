@@ -28,6 +28,8 @@ export const prBranch = (key: string) => `mainworks-pr/${key}`;
 /** A rework item's title for `feature`'s `round`, unique per round so each is a new item. */
 export const reworkItemTitle = (feature: string, round: number, title: string) => `Fix staging e2e for ${feature} (round ${round}): ${title}`.slice(0, 200);
 const trailer = (merge: string) => `Mainworks-Merge: ${merge}`;
+/** Local only: the PR commit whose staging e2e verdict was posted. Until it matches the PR branch, the feature is verified again. */
+const verifiedRef = (feature: string) => `refs/mainworks-verified/${feature}`;
 
 export interface FilePort { (item: { title: string; description: string }): Promise<string> }
 export interface DeliveryInput {
@@ -81,21 +83,25 @@ export async function deliverPullRequests(input: DeliveryInput): Promise<DeployA
         const feature = rework ? rework[1]! : merge.key, round = rework ? Number(rework[2] ?? 1) : 0;
         const featureTitle = rework ? merge.title.replace(reworkTitle, '') : merge.title;
         const prRef = `refs/mainworks-delivery/pr/${feature}`;
-        const hasPr = !!(await git(['rev-parse', '-q', '--verify', prRef]).catch(() => '')).trim();
-        if (hasPr && await holds(prRef, merge.sha) && await holds('refs/mainworks-delivery/staging', merge.sha)) continue;
+        const sha = async (ref: string) => (await git(['rev-parse', '-q', '--verify', ref]).catch(() => '')).trim();
+        const hasPr = !!await sha(prRef), onPr = hasPr && await holds(prRef, merge.sha);
+        // Pushed everywhere and its verdict posted: done. Pushed but never verified (a setup failure): verified again below.
+        if (onPr && await holds('refs/mainworks-delivery/staging', merge.sha) && await sha(verifiedRef(feature)) === await sha(prRef)) continue;
         if (rework && !hasPr) { say(`${merge.key} reworks ${feature}, which has no pull request; skipped`); continue; }
         const message = rework ? `${feature}: fix staging e2e (round ${round})` : `${feature}: ${featureTitle}`;
         // 1. The pull request: its branch cut from the target, or its existing branch for a rework.
-        if (!hasPr || !await holds(prRef, merge.sha)) {
+        if (!onPr) {
           const prCommit = await applyOnto(merge.sha, hasPr ? prRef : 'refs/mainworks-delivery/target', message);
           if (!prCommit) return finish(`${merge.key} does not apply cleanly onto ${hasPr ? prBranch(feature) : config.target}; resolve it on the base branch and the next verified commit delivers it.`, 1);
           await git(['push', '-q', 'origin', `${prCommit}:refs/heads/${prBranch(feature)}`]);
           await git(['update-ref', prRef, prCommit]);
-          if (!hasPr) {
-            await gh(['pr', 'create', '--base', config.target, '--head', prBranch(feature), '--title', `${feature}: ${featureTitle}`,
-              '--body', `Built and verified by Mainworks (${feature}). The same change is on \`${config.staging.branch}\`; the staging e2e result is commented here, and a failure is reworked on this PR.`]);
-            say(`${feature}: pull request opened against ${config.target}`);
-          } else say(`${feature}: pull request updated with rework round ${round}`);
+          if (hasPr) say(`${feature}: pull request updated with rework round ${round}`);
+        }
+        // The PR itself, checked apart from its branch: a branch pushed before a failed create still gets its PR.
+        if (!hasPr || !(await gh(['pr', 'list', '--head', prBranch(feature), '--state', 'all', '--json', 'number', '--jq', '.[0].number']).catch(() => '')).trim()) {
+          await gh(['pr', 'create', '--base', config.target, '--head', prBranch(feature), '--title', `${feature}: ${featureTitle}`,
+            '--body', `Built and verified by Mainworks (${feature}). The same change is on \`${config.staging.branch}\`; the staging e2e result is commented here, and a failure is reworked on this PR.`]);
+          say(`${feature}: pull request opened against ${config.target}`);
         }
         // 2. The same change on staging, on its latest tip.
         if (!await holds('refs/mainworks-delivery/staging', merge.sha)) {
@@ -142,6 +148,9 @@ export async function deliverPullRequests(input: DeliveryInput): Promise<DeployA
     const problems: string[] = [];
     for (const entry of features) {
       const pr = (await gh(['pr', 'list', '--head', entry.pr, '--state', 'open', '--json', 'number', '--jq', '.[0].number']).catch(() => '')).trim();
+      // The verdict below is posted once per PR commit; a setup failure above returns first, so the next run verifies again.
+      await git(['update-ref', verifiedRef(entry.feature), `refs/mainworks-delivery/pr/${entry.feature}`]);
+      if (!pr) { say(`${entry.feature}: no open pull request (merged or closed); nothing to report`); continue; }
       const comment = (body: string) => pr ? gh(['pr', 'comment', pr, '--body', body]).catch(() => '') : Promise.resolve('');
       if (e2e.passed) { await comment(`Staging e2e passed on ${config.staging.url} (${staged.slice(0, 12)}). Ready to merge into \`${config.target}\`.`); continue; }
       const rounds = Math.max(0, ...delivered.filter(item => item.feature === entry.feature).map(item => item.round));
