@@ -31,7 +31,7 @@ export async function claudeKeychainLogin(home: string, read: (service: string) 
 }
 export async function claudeAccount(environment: ProbedHome, probe: EnvironmentProbe & { keychain?: (service: string) => Promise<string | null> }, now: number) {
   let login = await readJsonFile(resolve(environment.home, '.credentials.json'));
-  if (!login && (login = await claudeKeychainLogin(environment.home))) {
+  if (!login && (login = await claudeKeychainLogin(environment.home, probe.keychain))) {
     // Sandboxed sessions cannot read the Keychain: give the account the same login as its own mode-0600 file.
     await writeFile(resolve(environment.home, '.credentials.json'), JSON.stringify(login), { mode: 0o600, flag: 'wx' }).catch(() => {});
   }
